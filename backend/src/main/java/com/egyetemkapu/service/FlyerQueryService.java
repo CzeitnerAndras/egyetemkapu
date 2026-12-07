@@ -13,6 +13,8 @@ import com.egyetemkapu.service.flyer.FlyerExtractorRegistry;
 import com.egyetemkapu.service.flyer.FlyerProductExtractor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -73,10 +75,26 @@ public class FlyerQueryService {
         if (flyerSyncService.beginCoopReread(flyer)) {
             flyerSyncService.rereadCoopAsync(flyer.getId());
         }
-        if (!flyerSyncService.refreshStoredLayout(flyer)) {
+        if (!flyerSyncService.layoutCurrent(flyer)) {
+            if (flyerSyncService.offerLayoutRefresh(flyer)) {
+                scheduleLayoutRefresh(flyer.getId());
+            }
             reparseProductsFromPageText(flyer);
         }
         return FlyerDetailDto.from(flyer);
+    }
+
+    private void scheduleLayoutRefresh(Long flyerId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    flyerSyncService.refreshStoredLayoutAsync(flyerId);
+                }
+            });
+            return;
+        }
+        flyerSyncService.refreshStoredLayoutAsync(flyerId);
     }
 
     // --- Search ---
