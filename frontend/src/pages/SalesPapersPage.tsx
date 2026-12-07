@@ -64,6 +64,21 @@ interface FlyerDetail {
     products?: FlyerProduct[];
 }
 
+interface FlyerPreview {
+    store: StoreId;
+    title: string;
+    officialUrl?: string | null;
+    validFrom?: string | null;
+    validTo?: string | null;
+}
+
+const FLYER_THUMB_WIDTH = 320;
+
+function flyerPageSrc(flyerId: number, page: number, thumb = false) {
+    const base = `/api/flyers/${flyerId}/pages/${page}`;
+    return thumb ? `${base}?w=${FLYER_THUMB_WIDTH}` : base;
+}
+
 function storeUnderPointer(x: number, y: number): StoreId | null {
     const direct = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-store]')?.dataset.store;
     if (direct) {
@@ -94,8 +109,12 @@ export default function SalesPapersPage() {
     const [error, setError] = useState('');
     const [viewer, setViewer] = useState<{ flyer: FlyerDetail; page: number } | null>(null);
     const [pageStatus, setPageStatus] = useState<'loading' | 'ok' | 'error'>('loading');
+    const [fullReady, setFullReady] = useState(false);
     const [shoppingList, setShoppingList] = useState<ShoppingListItem[]>(() => loadShoppingList());
     const listSectionRef = useRef<HTMLElement>(null);
+    const openRequest = useRef(0);
+    const thumbFailed = useRef(false);
+    const fullFailed = useRef(false);
     const storeDrag = useRef<{ id: StoreId; pointerId: number; moved: boolean; x: number; y: number } | null>(null);
     const [draggingStore, setDraggingStore] = useState<StoreId | null>(null);
 
@@ -166,15 +185,38 @@ export default function SalesPapersPage() {
     };
 
     {/* --- Open flyer --- */}
-    const openFlyer = async (flyerId: number, pageNumber = 1) => {
+    const openFlyer = async (flyerId: number, pageNumber = 1, preview?: FlyerPreview) => {
+        const request = ++openRequest.current;
+        if (preview) {
+            setViewer({
+                flyer: {
+                    id: flyerId,
+                    store: preview.store,
+                    title: preview.title,
+                    officialUrl: preview.officialUrl ?? '',
+                    validFrom: preview.validFrom,
+                    validTo: preview.validTo,
+                    pages: [{ pageNumber, hasImage: true }],
+                    products: [],
+                },
+                page: pageNumber,
+            });
+        }
         try {
             const res = await fetch(`/api/flyers/${flyerId}`, { cache: 'no-store' });
             if (!res.ok) throw new Error('detail');
             const flyer: FlyerDetail = await res.json();
+            if (request !== openRequest.current) return;
             const first = flyer.pages[0]?.pageNumber ?? pageNumber;
             const page = flyer.pages.some((item) => item.pageNumber === pageNumber) ? pageNumber : first;
-            setViewer({ flyer, page });
+            setViewer((current) => {
+                const requested = current?.flyer.id === flyer.id ? current.page : page;
+                const nextPage = flyer.pages.some((item) => item.pageNumber === requested) ? requested : page;
+                return { flyer, page: nextPage };
+            });
         } catch {
+            if (request !== openRequest.current) return;
+            setViewer(null);
             setError(t('sales.viewerError'));
         }
     };
@@ -221,7 +263,11 @@ export default function SalesPapersPage() {
         ? viewer.flyer.pages.findIndex((page) => page.pageNumber === viewer.page)
         : -1;
 
-    const pageSrc = viewer ? `/api/flyers/${viewer.flyer.id}/pages/${viewer.page}?full=1` : '';
+    const pageSrc = viewer ? flyerPageSrc(viewer.flyer.id, viewer.page) : '';
+    const thumbSrc = viewer ? flyerPageSrc(viewer.flyer.id, viewer.page, true) : '';
+    const neighborPages = viewer
+        ? viewer.flyer.pages.map((page) => page.pageNumber).join(',')
+        : '';
 
     {/* --- Viewer lock --- */}
     useEffect(() => {
@@ -234,55 +280,68 @@ export default function SalesPapersPage() {
 
     {/* --- Page prefetch --- */}
     useEffect(() => {
-        if (!pageSrc || !viewer) {
+        if (!pageSrc || !thumbSrc) {
             return;
         }
         let cancelled = false;
-        let attempt = 0;
-        let retryTimer = 0;
+        thumbFailed.current = false;
+        fullFailed.current = false;
+        setFullReady(false);
         setPageStatus('loading');
-        const load = () => {
-            const probe = new Image();
-            const succeed = () => {
-                if (!cancelled) setPageStatus('ok');
-            };
-            const fail = () => {
-                if (cancelled) {
-                    return;
-                }
-                if (attempt < 1) {
-                    attempt += 1;
-                    retryTimer = window.setTimeout(load, 500);
-                    return;
-                }
-                setPageStatus('error');
-            };
-            probe.onload = succeed;
-            probe.onerror = fail;
-            probe.src = pageSrc;
-            if (probe.complete) {
-                if (probe.naturalWidth > 0) {
-                    succeed();
-                } else {
-                    fail();
-                }
+        const thumb = new Image();
+        const full = new Image();
+        const markOk = () => {
+            if (!cancelled) setPageStatus('ok');
+        };
+        const markFull = () => {
+            if (!cancelled) {
+                setFullReady(true);
+                setPageStatus('ok');
             }
         };
-        load();
-        const pages = viewer.flyer.pages;
-        const index = pages.findIndex((page) => page.pageNumber === viewer.page);
+        const markThumbError = () => {
+            thumbFailed.current = true;
+            if (!cancelled && fullFailed.current) setPageStatus('error');
+        };
+        const markFullError = () => {
+            fullFailed.current = true;
+            if (!cancelled && thumbFailed.current) setPageStatus('error');
+        };
+        thumb.onload = markOk;
+        full.onload = markFull;
+        thumb.onerror = markThumbError;
+        full.onerror = markFullError;
+        thumb.src = thumbSrc;
+        full.src = pageSrc;
+        if (thumb.complete) {
+            if (thumb.naturalWidth > 0) markOk();
+            else markThumbError();
+        }
+        if (full.complete) {
+            if (full.naturalWidth > 0) markFull();
+            else markFullError();
+        }
+        return () => {
+            cancelled = true;
+        };
+    }, [pageSrc, thumbSrc]);
+
+    useEffect(() => {
+        if (!viewer || !neighborPages) {
+            return;
+        }
+        const pages = neighborPages.split(',').map((page) => Number(page));
+        const index = pages.indexOf(viewer.page);
         [index - 1, index + 1].forEach((nearby) => {
             if (nearby < 0 || nearby >= pages.length) {
                 return;
             }
-            const prefetch = new Image();
-            prefetch.src = `/api/flyers/${viewer.flyer.id}/pages/${pages[nearby].pageNumber}?full=1`;
+            const nextThumb = new Image();
+            nextThumb.src = flyerPageSrc(viewer.flyer.id, pages[nearby], true);
+            const nextFull = new Image();
+            nextFull.src = flyerPageSrc(viewer.flyer.id, pages[nearby]);
         });
-        return () => {
-            cancelled = true;
-            window.clearTimeout(retryTimer);
-        };
-    }, [pageSrc, viewer]);
+    }, [neighborPages, viewer]);
 
     const renderFlyerGroup = (label: string, items: FlyerSummary[], current: boolean) => {
         if (items.length === 0) return null;
@@ -297,7 +356,7 @@ export default function SalesPapersPage() {
                         <button
                             key={flyer.id}
                             type="button"
-                            onClick={() => openFlyer(flyer.id)}
+                            onClick={() => openFlyer(flyer.id, 1, flyer)}
                             className="relative flex w-full cursor-pointer gap-4 rounded-2xl border border-black/8 bg-white p-4 text-left text-[#1c1c1c] shadow-[0_8px_24px_rgba(16,24,16,0.06)] transition hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(16,24,16,0.1)] dark:border-white/10 dark:bg-[#1c1e1c] dark:text-white dark:hover:bg-[#3b0764] secret:border-[#1cf85d]/40 secret:bg-transparent secret:text-[#1cf85d] secret:hover:border-[#1cf85d]"
                         >
                             <FlyerCover flyerId={flyer.id} />
@@ -445,7 +504,10 @@ export default function SalesPapersPage() {
                                 <div key={`${hit.flyerId}-${hit.kind}-${hit.pageNumber}-${index}`} className="rounded-xl border border-black/8 p-3 dark:border-white/10 secret:border-[#1cf85d]/40">
                                     <button
                                         type="button"
-                                        onClick={() => openFlyer(hit.flyerId, hit.pageNumber)}
+                                        onClick={() => openFlyer(hit.flyerId, hit.pageNumber, {
+                                            store: hit.store,
+                                            title: hit.title,
+                                        })}
                                         className="w-full cursor-pointer text-left"
                                     >
                                         <div className="mb-2 flex items-center justify-between gap-3">
@@ -638,9 +700,31 @@ export default function SalesPapersPage() {
                                         </p>
                                     )}
                                     <img
+                                        src={thumbSrc}
+                                        alt=""
+                                        role="presentation"
+                                        decoding="async"
+                                        className={`block h-auto w-full ${fullReady ? 'hidden' : ''}`}
+                                        onLoad={() => setPageStatus('ok')}
+                                        onError={() => {
+                                            thumbFailed.current = true;
+                                            if (fullFailed.current) setPageStatus('error');
+                                        }}
+                                    />
+                                    <img
                                         src={pageSrc}
                                         alt={t('sales.page', { page: viewer.page })}
-                                        className={`block h-auto w-full ${pageStatus === 'ok' ? '' : 'opacity-0'}`}
+                                        decoding="async"
+                                        fetchPriority="high"
+                                        className={`h-auto w-full ${fullReady ? 'block' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'}`}
+                                        onLoad={() => {
+                                            setFullReady(true);
+                                            setPageStatus('ok');
+                                        }}
+                                        onError={() => {
+                                            fullFailed.current = true;
+                                            if (thumbFailed.current) setPageStatus('error');
+                                        }}
                                     />
                                 </div>
                                 <div data-flyer-pager className="flex items-center justify-between gap-3 border-t border-black/8 px-4 py-3 dark:border-white/10 secret:border-[#1cf85d]/40">
@@ -798,8 +882,8 @@ function periodLabel(items: FlyerSummary[], locale: string): string {
     const startDate = new Date(`${start.slice(0, 10)}T12:00:00`);
     const endDate = new Date(`${end.slice(0, 10)}T12:00:00`);
     if (startDate.getFullYear() === endDate.getFullYear() && startDate.getMonth() === endDate.getMonth()) {
-        const month = endDate.toLocaleDateString(locale, { month: 'short' }).replace(/\.$/, '');
-        return `${String(startDate.getDate()).padStart(2, '0')}–${String(endDate.getDate()).padStart(2, '0')} ${month}`;
+        const month = endDate.toLocaleDateString('en-US', { month: 'long' });
+        return `${month} ${startDate.getDate()}-${endDate.getDate()}`;
     }
     return `${shortDayMonth(start, locale)} – ${shortDayMonth(end, locale)}`;
 }
@@ -811,10 +895,13 @@ function FlyerCover({ flyerId }: { flyerId: number }) {
             <span className="block h-full w-full overflow-hidden rounded-xl bg-white dark:bg-[#1c1e1c]">
                 {failed ? null : (
                     <img
-                        src={`/api/flyers/${flyerId}/pages/1`}
+                        src={flyerPageSrc(flyerId, 1, true)}
                         alt=""
                         role="presentation"
                         draggable={false}
+                        loading="lazy"
+                        decoding="async"
+                        fetchPriority="low"
                         className="h-full w-full object-cover object-top"
                         onError={() => setFailed(true)}
                     />
