@@ -82,6 +82,7 @@ public class FlyerSyncService {
     private final AtomicBoolean cbaRefreshed = new AtomicBoolean(false);
     private final AtomicBoolean mediaMarktRefreshed = new AtomicBoolean(false);
     private final ConcurrentHashMap<Long, Integer> layoutApplied = new ConcurrentHashMap<>();
+    private final Set<Long> layoutQueued = ConcurrentHashMap.newKeySet();
     private static final int COOP_READ_GENERATION = 4;
     private final ConcurrentHashMap<Long, Integer> coopReadApplied = new ConcurrentHashMap<>();
     private final Set<Long> coopRereadQueued = ConcurrentHashMap.newKeySet();
@@ -1055,6 +1056,36 @@ public class FlyerSyncService {
                 || flyers.stream().anyMatch(FlyerSyncService::coopPagesMissingProducts)
                 || flyers.stream().anyMatch(FlyerSyncService::coopNamesAreSplitWords)
                 || pendingLayoutResync();
+    }
+
+    public boolean layoutCurrent(Flyer flyer) {
+        return flyer != null
+                && flyer.getId() != null
+                && usesPdfLayout(flyer.getStore())
+                && Integer.valueOf(PRODUCT_PARSER_GENERATION).equals(layoutApplied.get(flyer.getId()));
+    }
+
+    public boolean offerLayoutRefresh(Flyer flyer) {
+        if (flyer == null || flyer.getId() == null || layoutCurrent(flyer) || !usesPdfLayout(flyer.getStore())) {
+            return false;
+        }
+        return layoutQueued.add(flyer.getId());
+    }
+
+    @Async
+    public void refreshStoredLayoutAsync(Long id) {
+        try {
+            Flyer flyer = flyerPersistenceService.loadWithPages(id);
+            if (flyer != null) {
+                refreshStoredLayout(flyer);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Flyer layout refresh failed for {}: {}", id, e.getMessage());
+        } finally {
+            if (id != null) {
+                layoutQueued.remove(id);
+            }
+        }
     }
 
     public boolean refreshStoredLayout(Flyer flyer) {
