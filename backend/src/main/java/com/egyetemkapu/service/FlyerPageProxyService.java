@@ -150,6 +150,38 @@ static final int THUMB_WIDTH = 320;
         throw new IllegalArgumentException("Ehhez az oldalhoz nincs megjeleníthető kép.");
     }
 
+    static byte[] writeJpeg(BufferedImage image, float quality) {
+        try {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
+            if (!writers.hasNext()) {
+                return new byte[0];
+            }
+            ImageWriter writer = writers.next();
+            try (ImageOutputStream output = ImageIO.createImageOutputStream(buffer)) {
+                writer.setOutput(output);
+                ImageWriteParam param = writer.getDefaultWriteParam();
+                if (param.canWriteCompressed()) {
+                    param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                    param.setCompressionQuality(quality);
+                }
+                BufferedImage rgb = image;
+                if (image.getType() != BufferedImage.TYPE_INT_RGB) {
+                    rgb = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
+                    Graphics2D graphics = rgb.createGraphics();
+                    graphics.drawImage(image, 0, 0, Color.WHITE, null);
+                    graphics.dispose();
+                }
+                writer.write(null, new IIOImage(rgb, null, null), param);
+            } finally {
+                writer.dispose();
+            }
+            return buffer.toByteArray();
+        } catch (Exception e) {
+            return new byte[0];
+        }
+    }
+
     static byte[] thumbnailJpeg(byte[] source, int maxWidth) {
         try {
             BufferedImage image = readBoundedImage(source);
@@ -163,24 +195,7 @@ static final int THUMB_WIDTH = 320;
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             graphics.drawImage(image, 0, 0, targetWidth, targetHeight, Color.WHITE, null);
             graphics.dispose();
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
-            if (!writers.hasNext()) {
-                return new byte[0];
-            }
-            ImageWriter writer = writers.next();
-            try (ImageOutputStream output = ImageIO.createImageOutputStream(buffer)) {
-                writer.setOutput(output);
-                ImageWriteParam param = writer.getDefaultWriteParam();
-                if (param.canWriteCompressed()) {
-                    param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-                    param.setCompressionQuality(0.72f);
-                }
-                writer.write(null, new IIOImage(scaled, null, null), param);
-            } finally {
-                writer.dispose();
-            }
-            return buffer.toByteArray();
+            return writeJpeg(scaled, 0.72f);
         } catch (Exception e) {
             return new byte[0];
         }
@@ -252,7 +267,7 @@ static final int THUMB_WIDTH = 320;
             CachedImage overlay = fetchAllowed(overlayUrl, referer);
             byte[] combined = overlayImages(base.body(), overlay.body());
             if (combined.length > 32) {
-                return new CachedImage(MediaType.IMAGE_PNG, combined);
+                return new CachedImage(MediaType.IMAGE_JPEG, combined);
             }
         } catch (Exception ignored) {
             // Fall back to the photo layer if the text overlay is missing.
@@ -270,19 +285,31 @@ static final int THUMB_WIDTH = 320;
             }
             BufferedImage out = new BufferedImage(base.getWidth(), base.getHeight(), BufferedImage.TYPE_INT_ARGB);
             Graphics2D graphics = out.createGraphics();
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             graphics.drawImage(base, 0, 0, base.getWidth(), base.getHeight(), null);
             graphics.setComposite(AlphaComposite.SrcOver);
             graphics.drawImage(overlay, 0, 0, base.getWidth(), base.getHeight(), null);
             graphics.dispose();
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            ImageIO.write(out, "png", buffer);
-            return buffer.toByteArray();
+            return writeJpeg(out, 0.92f);
         } catch (Exception e) {
             return new byte[0];
         }
     }
 
     private CachedImage fetchPageImage(Flyer flyer, int pageNumber, String imageUrl) {
+        String sharp = FlyerCatalogParser.sharperPennyPhoto(imageUrl);
+        try {
+            return fetchPageImageOnce(flyer, pageNumber, sharp);
+        } catch (RuntimeException first) {
+            if (sharp == null || sharp.equals(imageUrl)) {
+                throw first;
+            }
+            return fetchPageImageOnce(flyer, pageNumber, imageUrl);
+        }
+    }
+
+    private CachedImage fetchPageImageOnce(Flyer flyer, int pageNumber, String imageUrl) {
         try {
             return withPennyTextLayer(fetchAllowed(imageUrl, flyer.getOfficialUrl()), imageUrl, flyer.getOfficialUrl());
         } catch (RuntimeException first) {
