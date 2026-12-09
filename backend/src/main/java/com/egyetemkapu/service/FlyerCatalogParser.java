@@ -2204,7 +2204,14 @@ public class FlyerCatalogParser {
         }
         String base = leafletUrl.endsWith("/") ? leafletUrl : leafletUrl + "/";
         return base + "files/assets/common/page-html5-substrates/page"
-                + String.format("%04d", pageNumber) + "_2.jpg";
+                + String.format("%04d", pageNumber) + "_5.jpg";
+    }
+
+    public static String sharperPennyPhoto(String imageUrl) {
+        if (imageUrl == null || !imageUrl.contains("page-html5-substrates/page")) {
+            return imageUrl;
+        }
+        return imageUrl.replaceFirst("(page\\d{4}_)\\d+(\\.jpe?g)$", "$15$2");
     }
 
     public static String pennyTextLayerUrl(String imageUrl) {
