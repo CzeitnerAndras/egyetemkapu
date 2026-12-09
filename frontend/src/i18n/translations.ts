@@ -616,7 +616,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     'sales.listOpen': 'Lista megnyitása',
     'sales.validNow': 'Érvényes most',
     'sales.nextWeek': 'Jövő hét',
-    'sales.startsOn': 'Kezdődik {date}',
+    'sales.startsOn': '{date}-től',
     'sales.openFlyer': 'Újság megnyitása',
     'sales.previewFlyer': 'Előnézet',
 
@@ -1297,7 +1297,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     'sales.listOpen': 'Open list',
     'sales.validNow': 'Valid now',
     'sales.nextWeek': 'Next week',
-    'sales.startsOn': 'Starts {date}',
+    'sales.startsOn': 'From {date}',
     'sales.openFlyer': 'Open flyer',
     'sales.previewFlyer': 'Preview flyer',
 
