@@ -163,9 +163,8 @@ public class FlyerSyncService {
         }
         try {
             LocalDate today = LocalDate.now(clock);
-            syncCoop(today);
-            syncAldi(today);
             syncSpar(today);
+            syncAldi(today);
             syncPenny(today);
             syncTesco(today);
             syncAuchan(today);
@@ -176,6 +175,7 @@ public class FlyerSyncService {
             syncReal(today);
             syncCba(today);
             syncMediaMarkt(today);
+            syncCoop(today);
         } finally {
             lastLayoutRetryAt = LocalDateTime.now(clock);
             syncing.set(false);
