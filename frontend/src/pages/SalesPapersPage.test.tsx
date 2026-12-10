@@ -78,11 +78,11 @@ describe('SalesPapersPage Komponens', () => {
         expect(screen.getByRole('heading', { name: 'SPAR szórólap' }).closest('button')?.className)
             .toContain('secret:hover:border-[#1cf85d]');
         expect(screen.getByRole('heading', { name: 'SPAR szórólap' }).closest('button')?.querySelector('img'))
-            .toHaveAttribute('src', '/api/flyers/2/pages/1');
+            .toHaveAttribute('src', '/api/flyers/2/pages/1?w=320');
         expect(screen.getByRole('button', { name: /^ALDI$/ })).toBeInTheDocument();
         const storeButtons = screen.getAllByRole('button').filter((button) => button.hasAttribute('data-store'));
         expect(storeButtons.map((button) => button.getAttribute('data-store'))).toEqual([
-            'spar', 'penny', 'tesco', 'aldi', 'auchan', 'coop', 'lidl', 'rossmann', 'dm', 'metro', 'real', 'mediamarkt',
+            'spar', 'penny', 'tesco', 'aldi', 'auchan', 'coop', 'lidl', 'rossmann', 'dm', 'metro', 'real',
         ]);
 
         await userEvent.click(screen.getByRole('button', { name: /^ALDI$/ }));
@@ -99,7 +99,7 @@ describe('SalesPapersPage Komponens', () => {
 
         const storeButtons = screen.getAllByRole('button').filter((button) => button.hasAttribute('data-store'));
         expect(storeButtons.map((button) => button.getAttribute('data-store'))).toEqual([
-            'lidl', 'aldi', 'spar', 'penny', 'tesco', 'auchan', 'coop', 'rossmann', 'dm', 'metro', 'real', 'mediamarkt',
+            'lidl', 'aldi', 'spar', 'penny', 'tesco', 'auchan', 'coop', 'rossmann', 'dm', 'metro', 'real',
         ]);
         expect(screen.getByRole('button', { name: /^LIDL$/ })).toHaveAttribute('aria-pressed', 'true');
     });
@@ -149,7 +149,7 @@ describe('SalesPapersPage Komponens', () => {
 
         await userEvent.click(screen.getByText('Kakaóscsiga'));
         await waitFor(() => {
-            expect(screen.getByRole('img')).toHaveAttribute('src', '/api/flyers/1/pages/2?full=1');
+            expect(screen.getByRole('img')).toHaveAttribute('src', '/api/flyers/1/pages/2');
         expect(screen.getByRole('img').className).toContain('w-full');
         });
         expect(screen.getByRole('link', { name: /sales.openOfficial/ })).toHaveAttribute('href', 'https://szorolap.aldi.hu/x/');
