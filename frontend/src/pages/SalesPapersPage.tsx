@@ -98,7 +98,7 @@ function storeUnderPointer(x: number, y: number): StoreId | null {
 }
 
 export default function SalesPapersPage() {
-    const { t, locale } = useLanguage();
+    const { t, locale, language } = useLanguage();
     const [storeOrder, setStoreOrder] = useState<StoreId[]>(() => loadStoreOrder());
     const [activeStore, setActiveStore] = useState<StoreId>(() => loadStoreOrder()[0] ?? 'spar');
     const [flyers, setFlyers] = useState<FlyerSummary[]>([]);
@@ -129,7 +129,7 @@ export default function SalesPapersPage() {
             })
             .then((data) => {
                 if (!cancelled) {
-                    setFlyers(Array.isArray(data) ? data : []);
+                    setFlyers(Array.isArray(data) ? data.filter((flyer) => flyer?.store !== 'mediamarkt') : []);
                     setError('');
                 }
             })
@@ -174,7 +174,7 @@ export default function SalesPapersPage() {
             const res = await fetch(`/api/flyers/search?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
             if (!res.ok) throw new Error('search');
             const data = await res.json();
-            setHits(Array.isArray(data) ? data : []);
+            setHits(Array.isArray(data) ? data.filter((hit) => hit?.store !== 'mediamarkt') : []);
             setError('');
         } catch {
             setHits([]);
@@ -367,7 +367,7 @@ export default function SalesPapersPage() {
                             }`}>
                                 {current
                                     ? t('sales.validNow')
-                                    : t('sales.startsOn', { date: flyer.validFrom ? shortDayMonth(flyer.validFrom, locale) : '' })}
+                                    : t('sales.startsOn', { date: flyer.validFrom ? upcomingDay(flyer.validFrom, language) : '' })}
                             </span>
                             <span className="min-w-0 pt-7">
                                 <h3 className="text-base font-bold leading-tight">{flyer.title}</h3>
@@ -865,6 +865,17 @@ function formatDmy(iso?: string | null): string {
     if (!iso) return '?';
     const [year, month, day] = iso.slice(0, 10).split('-');
     return `${day}/${month}/${year}`;
+}
+
+const HU_MONTHS = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
+
+function upcomingDay(iso: string, language: string): string {
+    const date = new Date(`${iso.slice(0, 10)}T12:00:00`);
+    const day = date.getDate();
+    if (language === 'hu') {
+        return `${HU_MONTHS[date.getMonth()]} ${day}`;
+    }
+    return `${date.toLocaleDateString('en-US', { month: 'long' })} ${day}`;
 }
 
 function shortDayMonth(iso: string, locale: string): string {
