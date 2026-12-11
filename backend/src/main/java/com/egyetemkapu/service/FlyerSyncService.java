@@ -1397,6 +1397,8 @@ public class FlyerSyncService {
         return flyerRepository.findProductNamesByStore("penny").stream().anyMatch(name ->
                 name != null && (name.matches("(?i)^\\d+\\s*x\\s+.*")
                         || (HungarianText.contains(name, "fokhagyma") && HungarianText.contains(name, "kelbimbó"))
+                        || HungarianText.contains(name, "nálunk")
+                        || HungarianText.contains(name, "sehova")
                         || FlyerCatalogParser.isSloganName(name)
                         || FlyerCatalogParser.isWeakProductName(name)));
     }
