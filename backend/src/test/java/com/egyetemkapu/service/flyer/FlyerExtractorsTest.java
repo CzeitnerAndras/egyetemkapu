@@ -84,6 +84,18 @@ class FlyerExtractorsTest {
     }
 
     @Test
+    void pennyExtractorDropsTheSloganSplitAcrossTheCover() {
+        String text = "MANDARIN I. osztály kg NÁLUNK A PICI ÁRAK NEM MENNEK SEHOVA MILKA CSOKOLÁDÉ 250 g";
+        List<FlyerCatalogParser.ParsedProduct> products = penny.extractFromPageText(text, 1);
+        assertTrue(products.stream().anyMatch(product -> product.name().toUpperCase().contains("MANDARIN")));
+        assertTrue(products.stream().anyMatch(product -> product.name().toUpperCase().contains("MILKA")));
+        assertTrue(products.stream().noneMatch(product ->
+                        product.name().toUpperCase().contains("NÁLUNK")
+                                || product.name().toUpperCase().contains("SEHOVA")),
+                products.toString());
+    }
+
+    @Test
     void pennyExtractorReadsLiveCoverLeafletNames() {
         String cover = """
                 éve 09. 10., csütörtök - 09. 16., szerda JÉGKRÉM-KIÁRUSÍTÁS AKÁR -40% VÁLOGATVA ITTHONRÓL \
