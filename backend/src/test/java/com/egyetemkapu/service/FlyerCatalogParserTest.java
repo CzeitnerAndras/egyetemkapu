@@ -171,6 +171,14 @@ class FlyerCatalogParserTest {
         assertEquals(2, pages.size());
         assertTrue(pages.getFirst().contains("SISSY"));
         assertTrue(pages.get(1).contains("FOKHAGYMA"));
+        String withMarker = """
+                <div id="text-container"><p>MANDARIN I. osztály</p>
+                <p>penny.hu 2</p>
+                <p>KALIFORNIAI PAPRIKA I. osztály</p></div>
+                """;
+        List<String> aligned = parser.extractPennyParagraphs(withMarker);
+        assertEquals(3, aligned.size());
+        assertEquals("penny.hu 2", aligned.get(1));
         assertFalse(parser.extractPennyPageText(html).contains("FOKHAGYMA"));
     }
 
@@ -205,6 +213,9 @@ class FlyerCatalogParserTest {
                 FlyerCatalogParser.pennyTextLayerUrl(image));
         assertNull(FlyerCatalogParser.pennyTextLayerUrl("https://www.spar.hu/x.pdf"));
         assertTrue(FlyerCatalogParser.sharperPennyPhoto(image).endsWith("page0002_5.jpg"));
+        assertTrue(FlyerCatalogParser.pennyPhotoCandidates(
+                image.replace("page0002_2.jpg", "page0003_5.jpg")).contains(
+                image.replace("page0002_2.jpg", "page0003_2.jpg")));
     }
 
     @Test

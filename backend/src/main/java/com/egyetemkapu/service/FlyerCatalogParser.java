@@ -2175,7 +2175,7 @@ public class FlyerCatalogParser {
         Matcher paragraph = Pattern.compile("(?is)<p(?![^>]*powered-by)[^>]*>(.*?)</p>").matcher(source);
         while (paragraph.find()) {
             String text = flattenPennyHtml(paragraph.group(1));
-            if (!text.isBlank() && text.length() > 12) {
+            if (!text.isBlank()) {
                 paragraphs.add(text);
             }
         }
@@ -2208,10 +2208,31 @@ public class FlyerCatalogParser {
     }
 
     public static String sharperPennyPhoto(String imageUrl) {
-        if (imageUrl == null || !imageUrl.contains("page-html5-substrates/page")) {
-            return imageUrl;
+        List<String> candidates = pennyPhotoCandidates(imageUrl);
+        return candidates.isEmpty() ? imageUrl : candidates.getFirst();
+    }
+
+    public static List<String> pennyPhotoCandidates(String imageUrl) {
+        if (imageUrl == null || imageUrl.isBlank()) {
+            return List.of();
         }
-        return imageUrl.replaceFirst("(page\\d{4}_)\\d+(\\.jpe?g)$", "$15$2");
+        if (!imageUrl.contains("page-html5-substrates/page")) {
+            return List.of(imageUrl);
+        }
+        Matcher matcher = Pattern.compile("(page\\d{4}_)\\d+(\\.jpe?g)", Pattern.CASE_INSENSITIVE).matcher(imageUrl);
+        if (!matcher.find()) {
+            return List.of(imageUrl);
+        }
+        String head = imageUrl.substring(0, matcher.start());
+        String tail = imageUrl.substring(matcher.end());
+        List<String> urls = new ArrayList<>();
+        for (int tier = 5; tier >= 2; tier--) {
+            urls.add(head + matcher.group(1) + tier + matcher.group(2) + tail);
+        }
+        if (!urls.contains(imageUrl)) {
+            urls.add(imageUrl);
+        }
+        return urls;
     }
 
     public static String pennyTextLayerUrl(String imageUrl) {
