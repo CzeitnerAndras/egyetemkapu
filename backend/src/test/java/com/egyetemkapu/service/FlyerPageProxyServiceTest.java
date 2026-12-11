@@ -67,6 +67,17 @@ class FlyerPageProxyServiceTest {
     }
 
     @Test
+    void thumbnailFitsTheCoverWidth() throws Exception {
+        byte[] wide = png(800, 400);
+        byte[] jpeg = FlyerPageProxyService.thumbnailJpeg(wide, FlyerPageProxyService.THUMB_WIDTH);
+        assertTrue(jpeg.length > 32);
+        assertEquals(MediaType.IMAGE_JPEG, FlyerPageProxyService.imageMediaType(jpeg));
+        BufferedImage scaled = ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
+        assertEquals(FlyerPageProxyService.THUMB_WIDTH, scaled.getWidth());
+        assertEquals(160, scaled.getHeight());
+    }
+
+    @Test
     void overlaySkipsAnImagePastTheEdgeCap() throws Exception {
         byte[] wide = png(FlyerUrlPolicy.MAX_IMAGE_EDGE + 1, 1);
         byte[] small = png(8, 8);

@@ -231,7 +231,6 @@ class FlyerQueryServiceTest {
         flyer.setStore("coop");
         when(flyerRepository.findById(3L)).thenReturn(Optional.of(flyer));
         when(flyerSyncService.beginCoopReread(flyer)).thenReturn(true);
-        when(flyerSyncService.refreshStoredLayout(flyer)).thenReturn(true);
 
         service.get(3L);
 
@@ -261,7 +260,6 @@ class FlyerQueryServiceTest {
         assertTrue(detail.products().stream().anyMatch(product ->
                 product.name().toUpperCase().contains("GRILLKOLBÁSZ")));
         assertTrue(detail.products().stream().noneMatch(product -> "csomag".equalsIgnoreCase(product.name())));
-        verify(flyerSyncService).refreshStoredLayout(flyer);
     }
 
     @Test

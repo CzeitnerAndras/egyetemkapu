@@ -155,7 +155,7 @@ class FlyerCatalogParserTest {
         FlyerCatalogParser.ParsedCatalog catalog = parser.parsePennyLeaflet(paper, html);
         assertEquals("PENNY 36. heti reklámújság", catalog.paper().title());
         assertEquals(36, catalog.pages().size());
-        assertTrue(catalog.pages().getFirst().imageUrl().endsWith("page0001_2.jpg"));
+        assertTrue(catalog.pages().getFirst().imageUrl().endsWith("page0001_5.jpg"));
         assertEquals("2/", parser.pennyPageRelPath(html, 2));
         assertEquals("36-37/", parser.pennyPageRelPath(html, 36));
         assertTrue(catalog.products().stream().anyMatch(product -> product.name().toLowerCase().contains("csiga")));
@@ -204,6 +204,7 @@ class FlyerCatalogParserTest {
                 "https://files.rewe.co.at/PennyIntLeaflet/HU/202636/files/assets/common/page-textlayers/page0002_1.png",
                 FlyerCatalogParser.pennyTextLayerUrl(image));
         assertNull(FlyerCatalogParser.pennyTextLayerUrl("https://www.spar.hu/x.pdf"));
+        assertTrue(FlyerCatalogParser.sharperPennyPhoto(image).endsWith("page0002_5.jpg"));
     }
 
     @Test

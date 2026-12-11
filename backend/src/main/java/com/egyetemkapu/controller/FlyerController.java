@@ -47,7 +47,10 @@ public class FlyerController {
     }
 
     @GetMapping("/{id}/pages/{pageNumber}")
-    public ResponseEntity<byte[]> page(@PathVariable Long id, @PathVariable int pageNumber) {
-        return flyerPageProxyService.pageImage(id, pageNumber);
+    public ResponseEntity<byte[]> page(
+            @PathVariable Long id,
+            @PathVariable int pageNumber,
+            @RequestParam(name = "w", required = false) Integer width) {
+        return flyerPageProxyService.pageImage(id, pageNumber, width);
     }
 }

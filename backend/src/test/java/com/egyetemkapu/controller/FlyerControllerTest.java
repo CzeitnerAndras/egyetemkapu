@@ -86,7 +86,7 @@ class FlyerControllerTest {
 
     @Test
     void servesAPageImage() throws Exception {
-        when(flyerPageProxyService.pageImage(1L, 2)).thenReturn(
+        when(flyerPageProxyService.pageImage(1L, 2, null)).thenReturn(
                 ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).body(new byte[] {1, 2, 3}));
 
         mockMvc.perform(get("/api/flyers/1/pages/2"))
@@ -97,7 +97,7 @@ class FlyerControllerTest {
 
     @Test
     void missingPageIsABadRequest() throws Exception {
-        when(flyerPageProxyService.pageImage(1L, 9)).thenThrow(new IllegalArgumentException("Nincs ilyen oldal."));
+        when(flyerPageProxyService.pageImage(1L, 9, null)).thenThrow(new IllegalArgumentException("Nincs ilyen oldal."));
 
         mockMvc.perform(get("/api/flyers/1/pages/9"))
                 .andExpect(status().isBadRequest())

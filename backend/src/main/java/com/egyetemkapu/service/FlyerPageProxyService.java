@@ -10,11 +10,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.ImageOutputStream;
 import java.awt.AlphaComposite;
+import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -22,11 +28,14 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Iterator;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class FlyerPageProxyService {
 
+static final int THUMB_WIDTH = 320;
     private static final int MAX_CACHE = 96;
     private static final byte[] JPEG_MAGIC = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
     private static final byte[] PNG_MAGIC = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
@@ -41,6 +50,7 @@ public class FlyerPageProxyService {
     private final FlyerPdfExtractor pdfExtractor;
     private final FlyerCatalogParser parser;
     private final ConcurrentHashMap<String, CachedImage> imageCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CompletableFuture<CachedImage>> inflight = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, byte[]> pdfCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> spreadsImageCache = new ConcurrentHashMap<>();
 
@@ -60,16 +70,61 @@ public class FlyerPageProxyService {
     @Transactional(readOnly = true)
     // --- Page image ---
     public ResponseEntity<byte[]> pageImage(Long flyerId, int pageNumber) {
+        return pageImage(flyerId, pageNumber, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<byte[]> pageImage(Long flyerId, int pageNumber, Integer width) {
+        CachedImage full = fullImage(flyerId, pageNumber);
+        if (width == null || width != THUMB_WIDTH) {
+            return respond(full);
+        }
+        String thumbKey = flyerId + ":" + pageNumber + ":w" + THUMB_WIDTH;
+        CachedImage thumb = imageCache.get(thumbKey);
+        if (thumb == null) {
+            byte[] jpeg = thumbnailJpeg(full.body(), THUMB_WIDTH);
+            thumb = jpeg.length > 32 ? new CachedImage(MediaType.IMAGE_JPEG, jpeg) : full;
+            putImage(thumbKey, thumb);
+        }
+        return respond(thumb);
+    }
+
+    private CachedImage fullImage(Long flyerId, int pageNumber) {
+        String cacheKey = flyerId + ":" + pageNumber;
+        CachedImage cached = imageCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        CompletableFuture<CachedImage> created = new CompletableFuture<>();
+        CompletableFuture<CachedImage> existing = inflight.putIfAbsent(cacheKey, created);
+        if (existing != null) {
+            try {
+                return existing.join();
+            } catch (CompletionException e) {
+                if (e.getCause() instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw e;
+            }
+        }
+        try {
+            CachedImage image = loadUncached(flyerId, pageNumber);
+            putImage(cacheKey, image);
+            created.complete(image);
+            return image;
+        } catch (RuntimeException e) {
+            created.completeExceptionally(e);
+            throw e;
+        } finally {
+            inflight.remove(cacheKey, created);
+        }
+    }
+
+    private CachedImage loadUncached(Long flyerId, int pageNumber) {
         Flyer flyer = flyerRepository.findById(flyerId)
                 .orElseThrow(() -> new IllegalArgumentException("Nincs ilyen akciós újság."));
         FlyerPage page = flyerPageRepository.findByFlyerIdAndPageNumber(flyerId, pageNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Nincs ilyen oldal."));
-
-        String cacheKey = flyerId + ":" + pageNumber;
-        CachedImage cached = imageCache.get(cacheKey);
-        if (cached != null) {
-            return respond(cached);
-        }
 
         String imageUrl = FlyerCatalogParser.resolveAssetUrl(flyer.getOfficialUrl(), page.getImageUrl());
         if (imageUrl == null) {
@@ -82,9 +137,7 @@ public class FlyerPageProxyService {
             }
         }
         if (imageUrl != null) {
-            CachedImage image = fetchPageImage(flyer, pageNumber, imageUrl);
-            putImage(cacheKey, image);
-            return respond(image);
+            return fetchPageImage(flyer, pageNumber, imageUrl);
         }
         if (flyer.getPdfUrl() != null && !flyer.getPdfUrl().isBlank()) {
             byte[] pdf = pdfCache.computeIfAbsent(flyer.getPdfUrl(), this::fetchAllowedBytes);
@@ -92,11 +145,60 @@ public class FlyerPageProxyService {
             if (png.length == 0) {
                 throw new IllegalArgumentException("Az oldal nem jeleníthető meg.");
             }
-            CachedImage image = new CachedImage(MediaType.IMAGE_PNG, png);
-            putImage(cacheKey, image);
-            return respond(image);
+            return new CachedImage(MediaType.IMAGE_PNG, png);
         }
         throw new IllegalArgumentException("Ehhez az oldalhoz nincs megjeleníthető kép.");
+    }
+
+    static byte[] writeJpeg(BufferedImage image, float quality) {
+        try {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
+            if (!writers.hasNext()) {
+                return new byte[0];
+            }
+            ImageWriter writer = writers.next();
+            try (ImageOutputStream output = ImageIO.createImageOutputStream(buffer)) {
+                writer.setOutput(output);
+                ImageWriteParam param = writer.getDefaultWriteParam();
+                if (param.canWriteCompressed()) {
+                    param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                    param.setCompressionQuality(quality);
+                }
+                BufferedImage rgb = image;
+                if (image.getType() != BufferedImage.TYPE_INT_RGB) {
+                    rgb = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
+                    Graphics2D graphics = rgb.createGraphics();
+                    graphics.drawImage(image, 0, 0, Color.WHITE, null);
+                    graphics.dispose();
+                }
+                writer.write(null, new IIOImage(rgb, null, null), param);
+            } finally {
+                writer.dispose();
+            }
+            return buffer.toByteArray();
+        } catch (Exception e) {
+            return new byte[0];
+        }
+    }
+
+    static byte[] thumbnailJpeg(byte[] source, int maxWidth) {
+        try {
+            BufferedImage image = readBoundedImage(source);
+            if (image == null || image.getWidth() < 1 || image.getHeight() < 1 || maxWidth < 1) {
+                return new byte[0];
+            }
+            int targetWidth = Math.min(maxWidth, image.getWidth());
+            int targetHeight = Math.max(1, image.getHeight() * targetWidth / image.getWidth());
+            BufferedImage scaled = new BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_RGB);
+            Graphics2D graphics = scaled.createGraphics();
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            graphics.drawImage(image, 0, 0, targetWidth, targetHeight, Color.WHITE, null);
+            graphics.dispose();
+            return writeJpeg(scaled, 0.72f);
+        } catch (Exception e) {
+            return new byte[0];
+        }
     }
 
     private String lookupPublitasImage(Flyer flyer, int pageNumber) {
@@ -165,7 +267,7 @@ public class FlyerPageProxyService {
             CachedImage overlay = fetchAllowed(overlayUrl, referer);
             byte[] combined = overlayImages(base.body(), overlay.body());
             if (combined.length > 32) {
-                return new CachedImage(MediaType.IMAGE_PNG, combined);
+                return new CachedImage(MediaType.IMAGE_JPEG, combined);
             }
         } catch (Exception ignored) {
             // Fall back to the photo layer if the text overlay is missing.
@@ -183,19 +285,31 @@ public class FlyerPageProxyService {
             }
             BufferedImage out = new BufferedImage(base.getWidth(), base.getHeight(), BufferedImage.TYPE_INT_ARGB);
             Graphics2D graphics = out.createGraphics();
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             graphics.drawImage(base, 0, 0, base.getWidth(), base.getHeight(), null);
             graphics.setComposite(AlphaComposite.SrcOver);
             graphics.drawImage(overlay, 0, 0, base.getWidth(), base.getHeight(), null);
             graphics.dispose();
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            ImageIO.write(out, "png", buffer);
-            return buffer.toByteArray();
+            return writeJpeg(out, 0.92f);
         } catch (Exception e) {
             return new byte[0];
         }
     }
 
     private CachedImage fetchPageImage(Flyer flyer, int pageNumber, String imageUrl) {
+        String sharp = FlyerCatalogParser.sharperPennyPhoto(imageUrl);
+        try {
+            return fetchPageImageOnce(flyer, pageNumber, sharp);
+        } catch (RuntimeException first) {
+            if (sharp == null || sharp.equals(imageUrl)) {
+                throw first;
+            }
+            return fetchPageImageOnce(flyer, pageNumber, imageUrl);
+        }
+    }
+
+    private CachedImage fetchPageImageOnce(Flyer flyer, int pageNumber, String imageUrl) {
         try {
             return withPennyTextLayer(fetchAllowed(imageUrl, flyer.getOfficialUrl()), imageUrl, flyer.getOfficialUrl());
         } catch (RuntimeException first) {
@@ -265,9 +379,18 @@ public class FlyerPageProxyService {
 
     private void putImage(String key, CachedImage image) {
         if (imageCache.size() >= MAX_CACHE && !imageCache.containsKey(key)) {
-            String oldest = imageCache.keys().hasMoreElements() ? imageCache.keys().nextElement() : null;
-            if (oldest != null) {
-                imageCache.remove(oldest);
+            String victim = null;
+            for (String existing : imageCache.keySet()) {
+                if (existing.contains(":w")) {
+                    victim = existing;
+                    break;
+                }
+            }
+            if (victim == null && imageCache.keys().hasMoreElements()) {
+                victim = imageCache.keys().nextElement();
+            }
+            if (victim != null) {
+                imageCache.remove(victim);
             }
         }
         imageCache.put(key, image);

@@ -224,7 +224,7 @@ class FlyerSyncServiceTest {
         FlyerCatalogParser.ParsedCatalog catalog = captor.getValue().getFirst();
         assertEquals("PENNY 36. heti reklámújság", catalog.paper().title());
         assertEquals(3, catalog.pages().size());
-        assertTrue(catalog.pages().getFirst().imageUrl().contains("page0001_2.jpg"));
+        assertTrue(catalog.pages().getFirst().imageUrl().contains("page0001_5.jpg"));
         assertTrue(catalog.products().stream().anyMatch(product -> product.name().contains("Kakaós")));
         assertTrue(catalog.products().stream().anyMatch(product -> product.pageNumber() == 2));
     }
