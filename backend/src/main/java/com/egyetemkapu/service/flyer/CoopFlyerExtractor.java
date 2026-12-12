@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 public class CoopFlyerExtractor extends GenericFlyerExtractor {
 
     private static final Pattern UNIT = Pattern.compile(
-            "(?iu)^(?:ft|dkg|kg|db|ml|g|szuper|coop)[\\p{Punct}/\\d]*$");
+            "(?iu)^(?:ft|dkg|kg|db|ml|g|szuper)[\\p{Punct}/\\d]*$");
     private static final Pattern NUMBER = Pattern.compile("^[\\d./,%+-]+$");
     private static final Pattern PROMO = Pattern.compile(
             "(?iu)frissen|finomat|olcs[oó]n|r[eé]gi[oó]nk|h[aá]zias|h[eé]tv[eé]gi|aj[aá]nlat"
@@ -36,6 +36,11 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
             "^(?:citrom|eper|malna|oszibarack|barack|meggy|ananasz|banan|narancs|vanilia"
                     + "|csokolades|csokis|kokusz-afonya|kokusz afonya|tejkreames|fekete ribizli|erdei gyumolcs"
                     + "|(?:tej|et|feher)?csokolade)(?: iz)?$");
+    private static final Pattern PRODUCT_NOUN = Pattern.compile(
+            "szaloncukor|pezsg|ketchup|tejfol|cukraszhab|file|csulok|kocsony|parizsi|sonka|pulyka|kolbasz|turo|energiaital|spagett");
+    private static final Set<String> VARIANT_WORDS = Set.of(
+            "meggyes", "valogatas", "doux", "edes", "szaraz", "charmant", "fortuna",
+            "alkoholmentes", "gala", "csemege");
     private static final int MAX_WORDS = 8;
 
     public CoopFlyerExtractor(FlyerCatalogParser parser) {
@@ -104,30 +109,39 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
         attachLoosePhrases(groups);
         List<String> blocks = new ArrayList<>();
         for (List<TextRun> group : groups.values()) {
-            String text = stripIngredientNote(polish(readingOrder(group)));
-            if (!text.isBlank() && !isAsideNoise(text)) {
-                blocks.add(text);
+            for (String offer : offerTexts(group)) {
+                String text = stripIngredientNote(offer);
+                if (!text.isBlank() && !isAsideNoise(text)) {
+                    blocks.add(text);
+                }
             }
         }
         return blocks;
     }
 
-    private static String readingOrder(List<TextRun> group) {
-        List<TextRun> words = new ArrayList<>(group);
-        words.sort(Comparator.comparingDouble(TextRun::y).thenComparingDouble(TextRun::x));
-        List<List<TextRun>> lines = new ArrayList<>();
-        for (TextRun word : words) {
-            float lineHeight = lines.isEmpty()
-                    ? word.height()
-                    : Math.min(lines.get(lines.size() - 1).get(0).height(), word.height());
-            if (lines.isEmpty() || word.y() - lines.get(lines.size() - 1).get(0).y() > 0.45f * Math.max(8f, lineHeight)) {
-                lines.add(new ArrayList<>());
+    private static List<String> offerTexts(List<TextRun> group) {
+        List<String> offers = new ArrayList<>();
+        List<TextRun> current = new ArrayList<>();
+        boolean currentHasNoun = false;
+        for (List<TextRun> line : lineGroups(group)) {
+            boolean lineHasNoun = containsProductNoun(lineText(line));
+            if (currentHasNoun && lineHasNoun) {
+                offers.add(polish(readingOrder(current)));
+                current = new ArrayList<>();
+                currentHasNoun = false;
             }
-            lines.get(lines.size() - 1).add(word);
+            current.addAll(line);
+            currentHasNoun = currentHasNoun || lineHasNoun;
         }
+        if (!current.isEmpty()) {
+            offers.add(polish(readingOrder(current)));
+        }
+        return offers;
+    }
+
+    private static String readingOrder(List<TextRun> group) {
         StringBuilder name = new StringBuilder();
-        for (List<TextRun> line : lines) {
-            line.sort(Comparator.comparingDouble(TextRun::x));
+        for (List<TextRun> line : lineGroups(group)) {
             for (TextRun word : line) {
                 if (!name.isEmpty()) {
                     name.append(' ');
@@ -136,6 +150,43 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
             }
         }
         return UNIT_PHRASE.matcher(name.toString()).replaceAll(" ").replaceAll("\\s+", " ").trim();
+    }
+
+    private static List<List<TextRun>> lineGroups(List<TextRun> group) {
+        List<TextRun> words = new ArrayList<>(group);
+        words.sort(Comparator.comparingDouble(TextRun::y).thenComparingDouble(TextRun::x));
+        List<List<TextRun>> lines = new ArrayList<>();
+        for (TextRun word : words) {
+            if (lines.isEmpty() || !sameBaseline(lines.get(lines.size() - 1).get(0), word)) {
+                lines.add(new ArrayList<>());
+            }
+            lines.get(lines.size() - 1).add(word);
+        }
+        for (List<TextRun> line : lines) {
+            line.sort(Comparator.comparingDouble(TextRun::x));
+        }
+        return lines;
+    }
+
+    private static String lineText(List<TextRun> line) {
+        StringBuilder name = new StringBuilder();
+        for (TextRun word : line) {
+            if (!name.isEmpty()) {
+                name.append(' ');
+            }
+            name.append(word.text().trim());
+        }
+        return name.toString();
+    }
+
+    private static boolean sameBaseline(TextRun first, TextRun second) {
+        float overlap = Math.min(first.bottom(), second.bottom()) - Math.max(first.y(), second.y());
+        float minHeight = Math.max(8f, Math.min(first.height(), second.height()));
+        return overlap >= 0.55f * minHeight;
+    }
+
+    private static boolean containsProductNoun(String text) {
+        return PRODUCT_NOUN.matcher(HungarianText.normalize(text)).find();
     }
 
     private static void attachLoosePhrases(Map<Integer, List<TextRun>> groups) {
@@ -204,6 +255,20 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
                 word = "UHT";
             }
             key = HungarianText.normalize(word);
+            if (key.equals("filet")) {
+                word = "filé";
+                key = "file";
+            } else if (key.equals("felsocomb")) {
+                word = "felsőcomb";
+            } else if (key.startsWith("sulokhus") || key.startsWith("csulokhus")) {
+                word = "csülökhús";
+                key = "csulokhus";
+            } else if (key.equals("kocsonya")) {
+                word = "Kocsonya";
+            } else if (key.startsWith("csomag") && key.length() > "csomag".length()) {
+                word = "csomag";
+                key = "csomag";
+            }
             if (DROPPED_WORDS.contains(key) || key.startsWith("vedogaz") || key.contains("gazas")
                     || key.contains("ereles")
                     || (key.length() < 4 && !key.equals("uht") && !key.equals("tej")
@@ -213,7 +278,7 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
             boolean absorbed = false;
             for (String kept : words) {
                 String keptKey = HungarianText.normalize(kept);
-                if (keptKey.equals(key) || (key.length() >= 4 && keptKey.endsWith(key) && keptKey.length() > key.length())) {
+                if (keptKey.equals(key) || (key.length() >= 3 && keptKey.endsWith(key) && keptKey.length() > key.length())) {
                     absorbed = true;
                     break;
                 }
@@ -237,6 +302,9 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
                 return key.contains("kokusz") || key.contains("citrom") || key.equals("iz") || key.equals("sajtos")
                         || key.contains("csokolade") || key.contains("tejkre");
             });
+        }
+        if (words.stream().anyMatch(word -> containsProductNoun(word))) {
+            words.removeIf(word -> VARIANT_WORDS.contains(HungarianText.normalize(word)));
         }
         int uht = -1;
         int tej = -1;
@@ -271,7 +339,11 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
                 minX = Math.min(minX, word.x());
                 maxRight = Math.max(maxRight, word.right());
             }
-            if (maxRight - minX >= 480f) {
+            float span = maxRight - minX;
+            String key = HungarianText.normalize(readingOrder(line));
+            boolean legalLine = LEGAL.matcher(key).find() || FOOTNOTE.matcher(key).find()
+                    || key.contains("erven") || key.contains("pult") || key.contains("uzlet");
+            if (legalLine && line.size() >= 4 && span >= 300f) {
                 drop.addAll(line);
             }
         }
@@ -297,6 +369,9 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
                 && !key.contains("kolbasz") && !key.contains("parizsi") && !key.contains("pizza")) {
             return true;
         }
+        if (onlyVariants(text)) {
+            return true;
+        }
         boolean anyLower = false;
         for (int i = 0; i < text.length(); i++) {
             char character = text.charAt(i);
@@ -316,7 +391,7 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
         TextRun left = first.x() <= second.x() ? first : second;
         TextRun right = left == first ? second : first;
         float horizontalGap = right.x() - left.right();
-        if (Math.abs(first.y() - second.y()) <= 0.6f * height
+        if (sameBaseline(first, second)
                 && horizontalGap >= -0.4f * height
                 && horizontalGap <= 2.2f * height) {
             return true;
@@ -376,6 +451,22 @@ public class CoopFlyerExtractor extends GenericFlyerExtractor {
             return false;
         }
         return HungarianText.normalize(name).contains("tartalmaz") || isOfferDetail(name);
+    }
+
+    private static boolean onlyVariants(String text) {
+        String[] words = text.trim().split("\\s+");
+        boolean any = false;
+        for (String word : words) {
+            String key = HungarianText.normalize(word).replaceAll("[^a-z]", "");
+            if (key.isEmpty()) {
+                continue;
+            }
+            any = true;
+            if (!VARIANT_WORDS.contains(key)) {
+                return false;
+            }
+        }
+        return any;
     }
 
     private static boolean isOfferDetail(String text) {
