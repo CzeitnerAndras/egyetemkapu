@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import javax.imageio.ImageIO;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -56,7 +57,8 @@ public class CoopTesseractOcr implements CoopPageOcr {
                     lowerTop,
                     width - Math.max(0, mid - overlap),
                     height - lowerTop));
-            return dedupe(runs);
+            addInvertedDarkBand(engine, buffered, runs);
+            return dropCoveredFragments(dedupe(runs));
         } catch (Exception e) {
             log.warn("Coop page OCR failed: {}", e.getMessage());
             return List.of();
@@ -69,9 +71,27 @@ public class CoopTesseractOcr implements CoopPageOcr {
         if (clippedWidth < 40 || clippedHeight < 40) {
             return List.of();
         }
+        return recognize(engine, image, x, y, width, height, ITessAPI.TessPageSegMode.PSM_SPARSE_TEXT, 40f);
+    }
+
+    private List<TextRun> recognize(
+            Tesseract engine,
+            BufferedImage image,
+            int x,
+            int y,
+            int width,
+            int height,
+            int pageSegMode,
+            float minConfidence) {
+        int clippedWidth = Math.min(width, image.getWidth() - x);
+        int clippedHeight = Math.min(height, image.getHeight() - y);
+        if (clippedWidth < 40 || clippedHeight < 40) {
+            return List.of();
+        }
         BufferedImage tile = image.getSubimage(x, y, clippedWidth, clippedHeight);
         List<Word> words;
         synchronized (lock) {
+            engine.setPageSegMode(pageSegMode);
             words = engine.getWords(tile, ITessAPI.TessPageIteratorLevel.RIL_WORD);
         }
         List<TextRun> runs = new ArrayList<>();
@@ -79,7 +99,7 @@ public class CoopTesseractOcr implements CoopPageOcr {
             return runs;
         }
         for (Word word : words) {
-            if (word == null || word.getText() == null || word.getConfidence() < 40f || word.getBoundingBox() == null) {
+            if (word == null || word.getText() == null || word.getConfidence() < minConfidence || word.getBoundingBox() == null) {
                 continue;
             }
             String text = word.getText().trim();
@@ -94,6 +114,76 @@ public class CoopTesseractOcr implements CoopPageOcr {
                     text));
         }
         return runs;
+    }
+
+    private void addInvertedDarkBand(Tesseract engine, BufferedImage image, List<TextRun> runs) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int top = (int) (height * 0.58);
+        if (height - top < 40) {
+            return;
+        }
+        BufferedImage band = image.getSubimage(0, top, width, height - top);
+        if (meanLuminance(band) >= 125) {
+            return;
+        }
+        BufferedImage copy = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = copy.createGraphics();
+        graphics.drawImage(image, 0, 0, null);
+        graphics.dispose();
+        for (int y = top; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int rgb = copy.getRGB(x, y);
+                int red = (rgb >> 16) & 0xff;
+                int green = (rgb >> 8) & 0xff;
+                int blue = rgb & 0xff;
+                int luminance = (red * 3 + green * 6 + blue) / 10;
+                int ink = luminance > 165 ? 0 : 255;
+                copy.setRGB(x, y, (ink << 16) | (ink << 8) | ink);
+            }
+        }
+        runs.addAll(recognize(
+                engine, copy, 0, top, width, height - top, ITessAPI.TessPageSegMode.PSM_SPARSE_TEXT, 40f));
+        runs.addAll(recognize(
+                engine, copy, 0, top, width, height - top, ITessAPI.TessPageSegMode.PSM_AUTO, 30f));
+    }
+
+    private static int meanLuminance(BufferedImage image) {
+        long total = 0;
+        int count = 0;
+        for (int y = 0; y < image.getHeight(); y += 4) {
+            for (int x = 0; x < image.getWidth(); x += 4) {
+                int rgb = image.getRGB(x, y);
+                int red = (rgb >> 16) & 0xff;
+                int green = (rgb >> 8) & 0xff;
+                int blue = rgb & 0xff;
+                total += (red * 3 + green * 6 + blue) / 10;
+                count++;
+            }
+        }
+        return count == 0 ? 255 : (int) (total / count);
+    }
+
+    private static List<TextRun> dropCoveredFragments(List<TextRun> runs) {
+        List<TextRun> kept = new ArrayList<>();
+        for (TextRun run : runs) {
+            boolean covered = false;
+            for (TextRun other : runs) {
+                if (other == run || other.text().length() <= run.text().length()) {
+                    continue;
+                }
+                float overlapX = Math.min(run.right(), other.right()) - Math.max(run.x(), other.x());
+                float overlapY = Math.min(run.bottom(), other.bottom()) - Math.max(run.y(), other.y());
+                if (overlapX > 0.5f * run.width() && overlapY > 0.5f * run.height()) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                kept.add(run);
+            }
+        }
+        return kept;
     }
 
     private static List<TextRun> dedupe(List<TextRun> runs) {
