@@ -83,7 +83,7 @@ public class FlyerSyncService {
     private final AtomicBoolean mediaMarktRefreshed = new AtomicBoolean(false);
     private final ConcurrentHashMap<Long, Integer> layoutApplied = new ConcurrentHashMap<>();
     private final Set<Long> layoutQueued = ConcurrentHashMap.newKeySet();
-    private static final int COOP_READ_GENERATION = 4;
+    private static final int COOP_READ_GENERATION = 5;
     private final ConcurrentHashMap<Long, Integer> coopReadApplied = new ConcurrentHashMap<>();
     private final Set<Long> coopRereadQueued = ConcurrentHashMap.newKeySet();
     private volatile LocalDateTime lastLayoutRetryAt;
@@ -965,6 +965,13 @@ public class FlyerSyncService {
             String key = HungarianText.normalize(name);
             boolean singleWord = !name.trim().contains(" ");
             if (CoopFlyerExtractor.savedNameNeedsReread(name)
+                    || key.contains("meggyes")
+                    || key.contains("doux")
+                    || key.contains("fortuna")
+                    || key.equals("sertes boros")
+                    || (key.contains("milka") && key.contains("sport"))
+                    || (key.contains("felsocomb") && key.contains("pulyka")
+                            && key.indexOf("felsocomb") < key.indexOf("pulyka"))
                     || key.contains("pultban")
                     || key.contains("kiszerel")
                     || key.contains("ft/")
