@@ -769,6 +769,64 @@ class FlyerExtractorsTest {
     }
 
     @Test
+    void coopCoverKeepsEachVisibleOfferSeparate() {
+        CoopFlyerExtractor extractor = new CoopFlyerExtractor(parser);
+        List<TextRun> runs = List.of(
+                new TextRun(59, 454, 43, 14, "Meggle"),
+                new TextRun(105, 453, 65, 12, "cukrászhab"),
+                new TextRun(836, 428, 31, 11, "Milka"),
+                new TextRun(870, 428, 70, 11, "szaloncukor"),
+                new TextRun(906, 436, 38, 28, "Meggyes"),
+                new TextRun(832, 462, 36, 32, "Sport"),
+                new TextRun(870, 462, 70, 32, "szaloncukor"),
+                new TextRun(860, 778, 36, 15, "Törley"),
+                new TextRun(900, 778, 40, 15, "pezsgő"),
+                new TextRun(896, 786, 20, 28, "doux"),
+                new TextRun(887, 814, 32, 28, "Fortuna"),
+                new TextRun(921, 814, 24, 28, "édes."),
+                new TextRun(914, 844, 31, 28, "száraz."),
+                new TextRun(60, 876, 38, 11, "Univer"),
+                new TextRun(101, 876, 47, 14, "ketchup"),
+                new TextRun(320, 876, 28, 14, "Coop"),
+                new TextRun(351, 876, 38, 11, "vödrös"),
+                new TextRun(392, 876, 32, 14, "tejföl"),
+                new TextRun(400, 876, 24, 14, "jföl"),
+                new TextRun(21, 1331, 40, 14, "Pulyka"),
+                new TextRun(64, 1323, 58, 28, "felsőcömb"),
+                new TextRun(127, 1331, 27, 11, "filét"),
+                new TextRun(372, 1302, 56, 14, "Kócsonyá"),
+                new TextRun(432, 1302, 55, 14, "csomagtt"),
+                new TextRun(866, 1284, 38, 12, "Sertés"),
+                new TextRun(907, 1284, 32, 12, "bőrös"),
+                new TextRun(944, 1284, 72, 12, "sülökhúser"),
+                new TextRun(473, 1404, 40, 12, "vágott"),
+                new TextRun(520, 1404, 50, 12, "baromfit"),
+                new TextRun(580, 1404, 55, 12, "érvényes"),
+                new TextRun(650, 1404, 40, 12, "pultban"),
+                new TextRun(710, 1404, 60, 12, "üzleteinkben"),
+                new TextRun(780, 1404, 50, 12, "Alföld"),
+                new TextRun(840, 1404, 40, 12, "érvényes")
+        );
+
+        List<String> names = extractor.extractFromLayout(runs, 1).stream().map(ParsedProduct::name).toList();
+
+        assertTrue(names.contains("Meggle cukrászhab"), names.toString());
+        assertTrue(names.contains("Milka szaloncukor"), names.toString());
+        assertTrue(names.contains("Sport szaloncukor"), names.toString());
+        assertTrue(names.contains("Univer ketchup"), names.toString());
+        assertTrue(names.contains("Coop vödrös tejföl"), names.toString());
+        assertTrue(names.contains("Törley pezsgő"), names.toString());
+        assertTrue(names.contains("Pulyka felsőcomb filé"), names.toString());
+        assertTrue(names.contains("Kocsonya csomag"), names.toString());
+        assertTrue(names.contains("Sertés bőrös csülökhús"), names.toString());
+        assertTrue(names.stream().noneMatch(name -> name.toLowerCase().contains("meggyes")
+                || name.toLowerCase().contains("doux")
+                || name.toLowerCase().contains("fortuna")
+                || name.toLowerCase().contains("érvényes")
+                || name.toLowerCase().contains("pultban")), names.toString());
+    }
+
+    @Test
     void coopExtractorDropsVarietyLinesAndIngredientNotes() {
         CoopFlyerExtractor extractor = new CoopFlyerExtractor(parser);
         List<TextRun> runs = List.of(
