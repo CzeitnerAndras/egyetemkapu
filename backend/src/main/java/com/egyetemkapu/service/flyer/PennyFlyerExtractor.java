@@ -18,7 +18,8 @@ public class PennyFlyerExtractor extends GenericFlyerExtractor {
             "(?u)(?<!\\p{L})([A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű*]{2,}"
                     + "(?:[ \\t]+[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű*]{2,}){1,4})(?!\\p{L})");
     private static final Pattern MARKETING = Pattern.compile(
-            "(?iu)válogatva itthonról|pici árak?\\.?|jégkrém-kiárusítás|akár|"
+            "(?iu)válogatva itthonról|nálunk a pici árak nem mennek sehova|mennek sehova|nálunk a|"
+                    + "pici árak?\\.?|árrésstop|jégkrém-kiárusítás|akár|"
                     + "penny kártyával(?: még olcsóbb)?|penny kártya(?: nélkül)?|"
                     + "részletek az üzletekben\\.?|az eladási ár a visszaváltási díjat nem tartalmazza\\.?");
 
@@ -112,6 +113,9 @@ public class PennyFlyerExtractor extends GenericFlyerExtractor {
         }
         String normalized = HungarianText.normalize(name);
         return normalized.contains("penny kartya")
+                || normalized.contains("nalunk")
+                || normalized.contains("sehova")
+                || normalized.contains("arresstop")
                 || normalized.contains("valogatva")
                 || normalized.contains("jegy krem")
                 || normalized.contains("jegkrem")

@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Iterator;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -298,15 +299,19 @@ static final int THUMB_WIDTH = 320;
     }
 
     private CachedImage fetchPageImage(Flyer flyer, int pageNumber, String imageUrl) {
-        String sharp = FlyerCatalogParser.sharperPennyPhoto(imageUrl);
-        try {
-            return fetchPageImageOnce(flyer, pageNumber, sharp);
-        } catch (RuntimeException first) {
-            if (sharp == null || sharp.equals(imageUrl)) {
-                throw first;
-            }
-            return fetchPageImageOnce(flyer, pageNumber, imageUrl);
+        List<String> candidates = FlyerCatalogParser.pennyPhotoCandidates(imageUrl);
+        if (candidates.isEmpty()) {
+            candidates = List.of(imageUrl);
         }
+        RuntimeException last = null;
+        for (String candidate : candidates) {
+            try {
+                return fetchPageImageOnce(flyer, pageNumber, candidate);
+            } catch (RuntimeException ex) {
+                last = ex;
+            }
+        }
+        throw last == null ? new IllegalArgumentException("Az oldal nem jeleníthető meg.") : last;
     }
 
     private CachedImage fetchPageImageOnce(Flyer flyer, int pageNumber, String imageUrl) {
