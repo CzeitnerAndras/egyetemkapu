@@ -318,7 +318,9 @@ public class FlyerSyncService {
                     ));
                 }
             }
-            flyerPersistenceService.replaceStore("penny", catalogs, LocalDateTime.now(clock));
+            if (!catalogs.isEmpty()) {
+                flyerPersistenceService.replaceStore("penny", catalogs, LocalDateTime.now(clock));
+            }
             return productCount(catalogs);
         });
     }
