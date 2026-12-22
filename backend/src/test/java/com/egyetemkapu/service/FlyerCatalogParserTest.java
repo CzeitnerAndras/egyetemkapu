@@ -122,6 +122,41 @@ class FlyerCatalogParserTest {
     }
 
     @Test
+    void keepsTheSuffixedPennyLeafletFolderFromTheSite() {
+        String html = """
+                <a href="https://files.rewe.co.at/PennyIntLeaflet/HU/202651184233/?utm_source=penny">51</a>
+                <a href="https:\\/\\/files.rewe.co.at\\/PennyIntLeaflet\\/HU\\/2026525337620\\/">52</a>
+                """;
+        List<FlyerCatalogParser.DiscoveredPaper> papers = parser.discoverPennyPapers(html, LocalDate.of(2026, 12, 22));
+        assertTrue(papers.stream().anyMatch(paper ->
+                "https://files.rewe.co.at/PennyIntLeaflet/HU/202651184233/".equals(paper.officialUrl())
+                        && LocalDate.of(2026, 12, 17).equals(paper.validFrom())
+                        && LocalDate.of(2026, 12, 23).equals(paper.validTo())));
+        assertTrue(papers.stream().anyMatch(paper ->
+                "https://files.rewe.co.at/PennyIntLeaflet/HU/2026525337620/".equals(paper.officialUrl())));
+        assertTrue(papers.stream().noneMatch(paper ->
+                "https://files.rewe.co.at/PennyIntLeaflet/HU/202651/".equals(paper.officialUrl())
+                        || "https://files.rewe.co.at/PennyIntLeaflet/HU/202652/".equals(paper.officialUrl())));
+    }
+
+    @Test
+    void pennyLeafletSpanningTwoWeeksStaysValidThroughTheLaterWeek() {
+        FlyerCatalogParser.DiscoveredPaper paper = parser.discoverPennyPapers(
+                "<a href=\"https://files.rewe.co.at/PennyIntLeaflet/HU/2026525337620/\">52</a>",
+                LocalDate.of(2026, 12, 22)).stream()
+                .filter(item -> "penny:rewe:202652".equals(item.sourceKey()))
+                .findFirst()
+                .orElseThrow();
+        String html = """
+                <html><head><title>PENNY 52-53. heti rekl&#225;m&#250;js&#225;g</title></head>
+                <body><div id="text-container"><p>TEJ 199 Ft</p></div></body></html>
+                """;
+        FlyerCatalogParser.ParsedCatalog catalog = parser.parsePennyLeaflet(paper, html);
+        assertEquals(LocalDate.of(2026, 12, 24), catalog.paper().validFrom());
+        assertEquals(LocalDate.of(2027, 1, 6), catalog.paper().validTo());
+    }
+
+    @Test
     void fallsBackToReweWeeklyLeafletAndSkipsLandingPages() {
         String html = "<a href=\"https://www.penny.hu/reklamujsag\">újság</a>";
         List<FlyerCatalogParser.DiscoveredPaper> papers = parser.discoverPennyPapers(html, today);
