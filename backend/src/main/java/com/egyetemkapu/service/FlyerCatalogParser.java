@@ -184,8 +184,10 @@ public class FlyerCatalogParser {
             "(?is)<script[^>]+type=['\"]application/ld\\+json['\"][^>]*>(.*?)</script>");
     private static final Pattern ISO_DATE = Pattern.compile("20\\d{2}[-.]\\d{2}[-.]\\d{2}");
     private static final Pattern PENNY_REWE = Pattern.compile(
-            "https?://files\\.rewe\\.co\\.at/PennyIntLeaflet/HU/(\\d{6})",
+            "https?://files\\.rewe\\.co\\.at/PennyIntLeaflet/HU/(\\d{6}[A-Za-z0-9]*)",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern PENNY_WEEK_SPAN = Pattern.compile(
+            "(?iu)(\\d{1,2})\\s*[-–]\\s*(\\d{1,2})\\.\\s*heti");
     private static final Pattern PENNY_PAGE_LINK = Pattern.compile(
             "class=\"internalLink\"[^>]*href=\"(?:\\./)?(\\d+)(?:-(\\d+))?/");
     private static final Pattern PENNY_TITLE = Pattern.compile("(?is)<title>(.*?)</title>");
@@ -258,18 +260,17 @@ public class FlyerCatalogParser {
     public List<DiscoveredPaper> discoverPennyPapers(String html, LocalDate today) {
         Map<String, DiscoveredPaper> papers = new LinkedHashMap<>();
         if (html != null) {
-            Matcher rewe = PENNY_REWE.matcher(html.replace("\\/", "/"));
+            String haystack = html.replace("\\/", "/").replace("\\u002F", "/");
+            Matcher rewe = PENNY_REWE.matcher(haystack);
             while (rewe.find()) {
-                DiscoveredPaper paper = pennyRewePaper(
-                        Integer.parseInt(rewe.group(1).substring(0, 4)),
-                        Integer.parseInt(rewe.group(1).substring(4)));
+                DiscoveredPaper paper = pennyRewePaper(rewe.group(1));
                 papers.putIfAbsent(paper.sourceKey(), paper);
             }
-            Matcher viewers = PENNY_VIEWER.matcher(html.replace("\\/", "/"));
+            Matcher viewers = PENNY_VIEWER.matcher(haystack);
             while (viewers.find() && papers.size() < 8) {
                 addPennyViewer(papers, viewers.group(), today);
             }
-            Matcher publitas = PUBLITAS.matcher(html.replace("\\/", "/"));
+            Matcher publitas = PUBLITAS.matcher(haystack);
             while (publitas.find() && papers.size() < 8) {
                 addPennyViewer(papers, publitas.group(), today);
             }
@@ -2094,6 +2095,7 @@ public class FlyerCatalogParser {
             pages.add(new ParsedPage(page, pennyPageImageUrl(paper.officialUrl(), page), text));
             products.addAll(extractProductNames(text, page));
         }
+        LocalDate validTo = pennyValidTo(title, paper.validFrom(), paper.validTo());
         DiscoveredPaper resolved = new DiscoveredPaper(
                 paper.store(),
                 title,
@@ -2101,8 +2103,26 @@ public class FlyerCatalogParser {
                 paper.pdfUrl(),
                 paper.sourceKey(),
                 paper.validFrom(),
-                paper.validTo());
+                validTo);
         return new ParsedCatalog(resolved, pages, products);
+    }
+
+    private static LocalDate pennyValidTo(String title, LocalDate validFrom, LocalDate validTo) {
+        if (title == null || validFrom == null) {
+            return validTo;
+        }
+        Matcher span = PENNY_WEEK_SPAN.matcher(title);
+        if (!span.find()) {
+            return validTo;
+        }
+        int endWeek = Integer.parseInt(span.group(2));
+        int year = validFrom.get(WeekFields.ISO.weekBasedYear());
+        LocalDate endThursday = isoWeekThursday(year, endWeek);
+        if (endThursday.isBefore(validFrom)) {
+            endThursday = isoWeekThursday(year + 1, endWeek);
+        }
+        LocalDate end = endThursday.plusDays(6);
+        return validTo == null || end.isAfter(validTo) ? end : validTo;
     }
 
     public int countPennyPages(String html) {
@@ -2812,12 +2832,18 @@ public class FlyerCatalogParser {
     }
 
     private DiscoveredPaper pennyRewePaper(int year, int week) {
-        String stamp = year + String.format("%02d", week);
+        return pennyRewePaper(year + String.format("%02d", week));
+    }
+
+    private DiscoveredPaper pennyRewePaper(String folder) {
+        String stamp = folder.substring(0, 6);
+        int year = Integer.parseInt(stamp.substring(0, 4));
+        int week = Integer.parseInt(stamp.substring(4));
         LocalDate thursday = isoWeekThursday(year, week);
         return new DiscoveredPaper(
                 "penny",
                 "PENNY " + week + ". heti reklámújság",
-                "https://files.rewe.co.at/PennyIntLeaflet/HU/" + stamp + "/",
+                "https://files.rewe.co.at/PennyIntLeaflet/HU/" + folder + "/",
                 null,
                 "penny:rewe:" + stamp,
                 thursday,
