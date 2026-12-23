@@ -4,6 +4,7 @@ import com.egyetemkapu.model.Flyer;
 import com.egyetemkapu.model.FlyerPage;
 import com.egyetemkapu.repository.FlyerPageRepository;
 import com.egyetemkapu.repository.FlyerRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +26,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Iterator;
@@ -32,12 +34,14 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class FlyerPageProxyService {
 
-static final int THUMB_WIDTH = 320;
-    private static final int MAX_CACHE = 96;
+    static final int THUMB_WIDTH = 320;
+    static final int MAX_CACHE_ENTRIES = 4_096;
+    static final long MAX_CACHE_BYTES = 256L * 1024 * 1024;
     private static final byte[] JPEG_MAGIC = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
     private static final byte[] PNG_MAGIC = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
     private static final byte[] GIF_MAGIC = {0x47, 0x49, 0x46, 0x38};
@@ -54,18 +58,22 @@ static final int THUMB_WIDTH = 320;
     private final ConcurrentHashMap<String, CompletableFuture<CachedImage>> inflight = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, byte[]> pdfCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> spreadsImageCache = new ConcurrentHashMap<>();
+    private final AtomicLong cacheBytes = new AtomicLong();
+    private final FlyerImageDiskCache diskCache;
 
     public FlyerPageProxyService(
             FlyerRepository flyerRepository,
             FlyerPageRepository flyerPageRepository,
             FlyerHttpClient httpClient,
             FlyerPdfExtractor pdfExtractor,
-            FlyerCatalogParser parser) {
+            FlyerCatalogParser parser,
+            @Value("${app.flyer-cache-dir:uploads/flyer-pages}") String cacheDir) {
         this.flyerRepository = flyerRepository;
         this.flyerPageRepository = flyerPageRepository;
         this.httpClient = httpClient;
         this.pdfExtractor = pdfExtractor;
         this.parser = parser;
+        this.diskCache = new FlyerImageDiskCache(Path.of(cacheDir).toAbsolutePath().normalize());
     }
 
     @Transactional(readOnly = true)
@@ -81,18 +89,33 @@ static final int THUMB_WIDTH = 320;
             return respond(full);
         }
         String thumbKey = flyerId + ":" + pageNumber + ":w" + THUMB_WIDTH;
-        CachedImage thumb = imageCache.get(thumbKey);
+        CachedImage thumb = cachedImage(thumbKey, FlyerImageDiskCache.thumbName(flyerId, pageNumber));
         if (thumb == null) {
             byte[] jpeg = thumbnailJpeg(full.body(), THUMB_WIDTH);
             thumb = jpeg.length > 32 ? new CachedImage(MediaType.IMAGE_JPEG, jpeg) : full;
-            putImage(thumbKey, thumb);
+            storeImage(thumbKey, FlyerImageDiskCache.thumbName(flyerId, pageNumber), thumb);
         }
         return respond(thumb);
     }
 
+    public void evictFlyer(Long flyerId) {
+        if (flyerId == null) {
+            return;
+        }
+        String prefix = flyerId + ":";
+        imageCache.entrySet().removeIf(entry -> {
+            if (!entry.getKey().startsWith(prefix)) {
+                return false;
+            }
+            cacheBytes.addAndGet(-entry.getValue().body().length);
+            return true;
+        });
+        diskCache.evictFlyer(flyerId);
+    }
+
     private CachedImage fullImage(Long flyerId, int pageNumber) {
         String cacheKey = flyerId + ":" + pageNumber;
-        CachedImage cached = imageCache.get(cacheKey);
+        CachedImage cached = cachedImage(cacheKey, FlyerImageDiskCache.fullName(flyerId, pageNumber));
         if (cached != null) {
             return cached;
         }
@@ -109,8 +132,13 @@ static final int THUMB_WIDTH = 320;
             }
         }
         try {
+            CachedImage raced = cachedImage(cacheKey, FlyerImageDiskCache.fullName(flyerId, pageNumber));
+            if (raced != null) {
+                created.complete(raced);
+                return raced;
+            }
             CachedImage image = loadUncached(flyerId, pageNumber);
-            putImage(cacheKey, image);
+            storeImage(cacheKey, FlyerImageDiskCache.fullName(flyerId, pageNumber), image);
             created.complete(image);
             return image;
         } catch (RuntimeException e) {
@@ -119,6 +147,29 @@ static final int THUMB_WIDTH = 320;
         } finally {
             inflight.remove(cacheKey, created);
         }
+    }
+
+    private CachedImage cachedImage(String cacheKey, String diskName) {
+        CachedImage cached = imageCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        byte[] body = diskCache.read(diskName);
+        if (body == null) {
+            return null;
+        }
+        try {
+            CachedImage image = new CachedImage(imageMediaType(body), body);
+            putImage(cacheKey, image);
+            return image;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private void storeImage(String cacheKey, String diskName, CachedImage image) {
+        putImage(cacheKey, image);
+        diskCache.write(diskName, image.body());
     }
 
     private CachedImage loadUncached(Long flyerId, int pageNumber) {
@@ -383,29 +434,48 @@ static final int THUMB_WIDTH = 320;
     }
 
     private void putImage(String key, CachedImage image) {
-        if (imageCache.size() >= MAX_CACHE && !imageCache.containsKey(key)) {
-            String victim = null;
-            for (String existing : imageCache.keySet()) {
-                if (existing.contains(":w")) {
-                    victim = existing;
-                    break;
-                }
+        CachedImage previous = imageCache.put(key, image);
+        if (previous != null) {
+            cacheBytes.addAndGet(-previous.body().length);
+        }
+        cacheBytes.addAndGet(image.body().length);
+        evictMemoryIfNeeded(key);
+    }
+
+    private void evictMemoryIfNeeded(String keepKey) {
+        while ((imageCache.size() > MAX_CACHE_ENTRIES || cacheBytes.get() > MAX_CACHE_BYTES)
+                && imageCache.size() > 1) {
+            String victim = pickVictim(keepKey, false);
+            if (victim == null) {
+                victim = pickVictim(keepKey, true);
             }
-            if (victim == null && imageCache.keys().hasMoreElements()) {
-                victim = imageCache.keys().nextElement();
+            if (victim == null) {
+                return;
             }
-            if (victim != null) {
-                imageCache.remove(victim);
+            CachedImage removed = imageCache.remove(victim);
+            if (removed != null) {
+                cacheBytes.addAndGet(-removed.body().length);
             }
         }
-        imageCache.put(key, image);
+    }
+
+    private String pickVictim(String keepKey, boolean thumbs) {
+        for (String existing : imageCache.keySet()) {
+            if (existing.equals(keepKey)) {
+                continue;
+            }
+            if (thumbs == existing.contains(":w")) {
+                return existing;
+            }
+        }
+        return null;
     }
 
     private static ResponseEntity<byte[]> respond(CachedImage image) {
         return ResponseEntity.ok()
                 .contentType(image.type())
                 .header("X-Content-Type-Options", "nosniff")
-                .cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePublic())
+                .cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePublic())
                 .body(image.body());
     }
 
