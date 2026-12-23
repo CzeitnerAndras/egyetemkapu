@@ -42,9 +42,9 @@ class RateLimitingServiceTest {
     }
 
     @Test
-    void flyerPageBucketAllowsThirtyRequestsThenRejects() {
+    void flyerPageBucketAllowsAFullVisitThenRejects() {
         Bucket bucket = service.resolveFlyerPageBucket("203.0.113.8");
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < RateLimitingService.FLYER_PAGE_LIMIT; i++) {
             assertTrue(bucket.tryConsume(1));
         }
         assertFalse(bucket.tryConsume(1));
