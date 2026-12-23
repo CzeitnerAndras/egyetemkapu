@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ImgHTMLAttributes, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, ExternalLink, ChevronLeft, ChevronRight, X, ShoppingCart, Plus, Minus, Trash2, Download, Check } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { PageShell } from '../components/PageLayout';
 import { isFlyerHost } from '../utils/flyerSite';
+import { flyerImageRetryDelay, warmFlyerImage, warmFlyerImages } from '../utils/flyerImages';
 import {
     loadStoreOrder,
     reorderStores,
@@ -161,6 +162,23 @@ export default function SalesPapersPage() {
         [flyers, activeStore],
     );
 
+    {/* --- Prefetch covers --- */}
+    useEffect(() => {
+        if (loading || flyers.length === 0) {
+            return;
+        }
+        const abort = new AbortController();
+        const visible = storeFlyers.map((flyer) => flyerPageSrc(flyer.id, 1, true));
+        const rest = flyers
+            .filter((flyer) => flyer.pageCount > 0 && isCurrentOrUpcomingFlyer(flyer) && flyer.store !== activeStore)
+            .map((flyer) => flyerPageSrc(flyer.id, 1, true));
+        void (async () => {
+            await warmFlyerImages(visible, 4, abort.signal);
+            await warmFlyerImages(rest, 4, abort.signal);
+        })();
+        return () => abort.abort();
+    }, [activeStore, flyers, loading, storeFlyers]);
+
     {/* --- Search --- */}
     const handleSearch = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -311,16 +329,22 @@ export default function SalesPapersPage() {
         full.onload = markFull;
         thumb.onerror = markThumbError;
         full.onerror = markFullError;
-        thumb.src = thumbSrc;
-        full.src = pageSrc;
-        if (thumb.complete) {
-            if (thumb.naturalWidth > 0) markOk();
-            else markThumbError();
-        }
-        if (full.complete) {
-            if (full.naturalWidth > 0) markFull();
-            else markFullError();
-        }
+        void (async () => {
+            const thumbOk = await warmFlyerImage(thumbSrc);
+            if (cancelled) return;
+            if (thumbOk) {
+                thumb.src = thumbSrc;
+            } else {
+                markThumbError();
+            }
+            const fullOk = await warmFlyerImage(pageSrc);
+            if (cancelled) return;
+            if (fullOk) {
+                full.src = pageSrc;
+            } else {
+                markFullError();
+            }
+        })();
         return () => {
             cancelled = true;
         };
@@ -330,17 +354,16 @@ export default function SalesPapersPage() {
         if (!viewer || !neighborPages) {
             return;
         }
+        const abort = new AbortController();
+        const flyerId = viewer.flyer.id;
         const pages = neighborPages.split(',').map((page) => Number(page));
-        const index = pages.indexOf(viewer.page);
-        [index - 1, index + 1].forEach((nearby) => {
-            if (nearby < 0 || nearby >= pages.length) {
-                return;
-            }
-            const nextThumb = new Image();
-            nextThumb.src = flyerPageSrc(viewer.flyer.id, pages[nearby], true);
-            const nextFull = new Image();
-            nextFull.src = flyerPageSrc(viewer.flyer.id, pages[nearby]);
-        });
+        const thumbs = pages.map((page) => flyerPageSrc(flyerId, page, true));
+        const fulls = pages.map((page) => flyerPageSrc(flyerId, page));
+        void (async () => {
+            await warmFlyerImages(thumbs, 4, abort.signal);
+            await warmFlyerImages(fulls, 3, abort.signal);
+        })();
+        return () => abort.abort();
     }, [neighborPages, viewer]);
 
     const renderFlyerGroup = (label: string, items: FlyerSummary[], current: boolean) => {
@@ -699,7 +722,7 @@ export default function SalesPapersPage() {
                                             {pageStatus === 'error' ? t('sales.pageLoadError') : t('sales.pageLoading')}
                                         </p>
                                     )}
-                                    <img
+                                    <FlyerRetryImage
                                         src={thumbSrc}
                                         alt=""
                                         role="presentation"
@@ -711,7 +734,7 @@ export default function SalesPapersPage() {
                                             if (fullFailed.current) setPageStatus('error');
                                         }}
                                     />
-                                    <img
+                                    <FlyerRetryImage
                                         src={pageSrc}
                                         alt={t('sales.page', { page: viewer.page })}
                                         decoding="async"
@@ -899,20 +922,58 @@ function periodLabel(items: FlyerSummary[], locale: string): string {
     return `${shortDayMonth(start, locale)} – ${shortDayMonth(end, locale)}`;
 }
 
+function FlyerRetryImage({
+    src,
+    onLoad,
+    onError,
+    ...imgProps
+}: ImgHTMLAttributes<HTMLImageElement> & { src: string }) {
+    const [attempt, setAttempt] = useState(0);
+    const [gone, setGone] = useState(false);
+    const [seenSrc, setSeenSrc] = useState(src);
+
+    if (src !== seenSrc) {
+        setSeenSrc(src);
+        setAttempt(0);
+        setGone(false);
+    }
+
+    if (gone) {
+        return null;
+    }
+
+    return (
+        <img
+            key={`${src}:${attempt}`}
+            src={src}
+            {...imgProps}
+            onLoad={onLoad}
+            onError={() => {
+                if (attempt >= 7) {
+                    setGone(true);
+                    onError?.({} as SyntheticEvent<HTMLImageElement>);
+                    return;
+                }
+                window.setTimeout(() => setAttempt(attempt + 1), flyerImageRetryDelay(attempt));
+            }}
+        />
+    );
+}
+
 function FlyerCover({ flyerId }: { flyerId: number }) {
     const [failed, setFailed] = useState(false);
     return (
         <span className="pointer-events-none relative h-[5.75rem] w-[7.25rem] shrink-0">
             <span className="block h-full w-full overflow-hidden rounded-xl bg-white dark:bg-[#1c1e1c]">
                 {failed ? null : (
-                    <img
+                    <FlyerRetryImage
                         src={flyerPageSrc(flyerId, 1, true)}
                         alt=""
                         role="presentation"
                         draggable={false}
-                        loading="lazy"
+                        loading="eager"
                         decoding="async"
-                        fetchPriority="low"
+                        fetchPriority="high"
                         className="h-full w-full object-cover object-top"
                         onError={() => setFailed(true)}
                     />

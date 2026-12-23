@@ -1,16 +1,19 @@
 package com.egyetemkapu.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.MediaType;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.file.Path;
 import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -75,6 +78,23 @@ class FlyerPageProxyServiceTest {
         BufferedImage scaled = ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
         assertEquals(FlyerPageProxyService.THUMB_WIDTH, scaled.getWidth());
         assertEquals(160, scaled.getHeight());
+    }
+
+    @Test
+    void diskCacheKeepsAPageUntilTheFlyerIsEvicted(@TempDir Path temp) {
+        FlyerImageDiskCache cache = new FlyerImageDiskCache(temp);
+        byte[] jpeg = new byte[48];
+        jpeg[0] = (byte) 0xFF;
+        jpeg[1] = (byte) 0xD8;
+        jpeg[2] = (byte) 0xFF;
+        cache.write(FlyerImageDiskCache.fullName(350, 1), jpeg);
+        cache.write(FlyerImageDiskCache.thumbName(350, 1), jpeg);
+        assertEquals(48, cache.read(FlyerImageDiskCache.fullName(350, 1)).length);
+        assertEquals(48, cache.read(FlyerImageDiskCache.thumbName(350, 1)).length);
+
+        cache.evictFlyer(350);
+        assertNull(cache.read(FlyerImageDiskCache.fullName(350, 1)));
+        assertNull(cache.read(FlyerImageDiskCache.thumbName(350, 1)));
     }
 
     @Test

@@ -20,9 +20,11 @@ import java.util.Set;
 public class FlyerPersistenceService {
 
     private final FlyerRepository flyerRepository;
+    private final FlyerPageProxyService flyerPageProxyService;
 
-    public FlyerPersistenceService(FlyerRepository flyerRepository) {
+    public FlyerPersistenceService(FlyerRepository flyerRepository, FlyerPageProxyService flyerPageProxyService) {
         this.flyerRepository = flyerRepository;
+        this.flyerPageProxyService = flyerPageProxyService;
     }
 
     // --- Load ---
@@ -92,8 +94,12 @@ public class FlyerPersistenceService {
                 flyer.addProduct(entity);
             }
             flyerRepository.save(flyer);
+            flyerPageProxyService.evictFlyer(flyer.getId());
         }
-        existing.values().forEach(flyerRepository::delete);
+        existing.values().forEach(flyer -> {
+            flyerRepository.delete(flyer);
+            flyerPageProxyService.evictFlyer(flyer.getId());
+        });
     }
 
     private static String limit(String value, int max) {
