@@ -50,8 +50,10 @@ public class RateLimitingService {
         return resolve("verify:" + clientKey, 10, Duration.ofMinutes(15));
     }
 
+    public static final int FLYER_PAGE_LIMIT = 800;
+
     public Bucket resolveFlyerPageBucket(String clientKey) {
-        return resolve("flyer-page:" + clientKey, 30, Duration.ofMinutes(1));
+        return resolve("flyer-page:" + clientKey, FLYER_PAGE_LIMIT, Duration.ofMinutes(1));
     }
 
     public Bucket resolveSuggestionBucket(String clientKey) {
