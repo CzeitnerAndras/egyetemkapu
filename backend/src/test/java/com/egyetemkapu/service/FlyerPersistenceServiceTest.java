@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 class FlyerPersistenceServiceTest {
 
     @Mock private FlyerRepository flyerRepository;
+    @Mock private FlyerPageProxyService flyerPageProxyService;
     @InjectMocks private FlyerPersistenceService service;
 
     @Test
@@ -67,6 +68,8 @@ class FlyerPersistenceServiceTest {
         assertEquals("alma", persisted.getProducts().getFirst().getNameFolded());
         verify(flyerRepository).saveAndFlush(keep);
         verify(flyerRepository).delete(drop);
+        verify(flyerPageProxyService).evictFlyer(42L);
+        verify(flyerPageProxyService).evictFlyer(7L);
     }
 
     @Test
